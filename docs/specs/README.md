@@ -21,3 +21,4 @@ Regla del fork: **solo el motor Python**; Go, Rust, las apps y el MCP no se toca
 | [`envio/01-aviso-de-estado.md`](envio/01-aviso-de-estado.md) | Webhook con cada cambio de estado del documento y veredicto simulado en la demo | implementada |
 | [`emision/01-referencias-oc-hes.md`](emision/01-referencias-oc-hes.md) | Referencias a documentos no tributarios (OC, HES, contrato…) | implementada |
 | [`pdf/01-logo-emisor.md`](pdf/01-logo-emisor.md) | Logo de la empresa en el PDF | implementada |
+| [`emision/02-descuento-recargo-global.md`](emision/02-descuento-recargo-global.md) | Descuento y recargo global (`DscRcgGlobal`) | implementada |

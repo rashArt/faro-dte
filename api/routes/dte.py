@@ -26,7 +26,7 @@ from core.caf import ManejadorCAF
 from core.config import settings
 from core.crypto import CertificadoDigital
 from core.sobre import firmar_documento_standalone
-from core.dte import DTEInput, EmisorModel, GeneradorDTE, TipoDTE, calcular_totales
+from core.dte import DTEInput, EmisorModel, GeneradorDTE, TipoDTE, totales_de
 from core.errors import CAFError, CertificadoError, FolioError, SIIError, SIIRechazoError, ValidacionError
 from core.orchestrator import ruta_desde_bd
 from core.servicios import emision, envio
@@ -285,7 +285,7 @@ def generar_dte(
             raise FolioError(
                 f"El folio {dte_input.folio} no está en el rango del CAF "
                 f"[{caf_manejador.datos.folio_desde}-{caf_manejador.datos.folio_hasta}].")
-        totales = calcular_totales(dte_input.items, dte_input.tipo_dte)
+        totales = totales_de(dte_input)
         ted_xml = caf_manejador.generar_ted(
             folio=dte_input.folio, rut_emisor=dte_input.emisor.rut,
             rut_receptor=dte_input.receptor.rut, tipo_dte=dte_input.tipo_dte.value,
@@ -303,7 +303,7 @@ def generar_dte(
                                               dte_input.folio)
     xml_b64 = base64.b64encode(xml_firmado.encode("ISO-8859-1")).decode("ascii")
 
-    totales = calcular_totales(dte_input.items, dte_input.tipo_dte)
+    totales = totales_de(dte_input)
     return GenerarDTEResponse(
         folio=dte_input.folio, tipo_dte=dte_input.tipo_dte.value,
         monto_total=totales.monto_total, xml_b64=xml_b64,
@@ -317,7 +317,7 @@ def generar_dte_simple(body: DTEInput) -> GenerarDTEResponse:
     generador = GeneradorDTE()
     dte_elem = generador.generar_documento_xml(body, ted_xml=None)
     xml_b64 = base64.b64encode(generador.to_xml_bytes(dte_elem)).decode("ascii")
-    totales = calcular_totales(body.items, body.tipo_dte)
+    totales = totales_de(body)
     return GenerarDTEResponse(
         folio=body.folio, tipo_dte=body.tipo_dte.value, monto_total=totales.monto_total,
         xml_b64=xml_b64,

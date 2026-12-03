@@ -27,7 +27,7 @@ from core.errors import (
     SinFoliosError,
     ValidacionError,
 )
-from core.dte import DTEInput, GeneradorDTE, calcular_totales
+from core.dte import DTEInput, GeneradorDTE, totales_de
 from core.models import (
     consumir_folio,
     consumir_siguiente_folio,
@@ -200,7 +200,7 @@ class OrquestadorDTE:
     def _timbrar(dte_input: DTEInput, caf_manejador: ManejadorCAF) -> Tuple["object", str]:
         """Totales y Timbre Electrónico (TED), firmado con la clave del CAF (no con el
         certificado). Es local: no habla con el SII. `dte_input.folio` ya debe estar asignado."""
-        totales = calcular_totales(dte_input.items, dte_input.tipo_dte)
+        totales = totales_de(dte_input)
         primer_item = dte_input.items[0].nombre if dte_input.items else "Sin Items"
         ted_xml = caf_manejador.generar_ted(
             folio=dte_input.folio,

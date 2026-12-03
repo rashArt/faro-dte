@@ -32,7 +32,7 @@ from reportlab.platypus.flowables import HRFlowable
 
 from core import logo as logo_empresa
 from core import referencias as tabla_referencias
-from core.dte import DTEInput, TipoDTE, calcular_totales
+from core.dte import DTEInput, TipoDTE, calcular_totales, totales_de
 
 
 # Nombres de los tipos de DTE para mostrar en el PDF
@@ -133,7 +133,7 @@ def generar_pdf_dte(
     Returns:
         Contenido del PDF en bytes.
     """
-    totales = calcular_totales(dte_input.items, dte_input.tipo_dte)
+    totales = totales_de(dte_input)
     buf = io.BytesIO()
 
     doc = SimpleDocTemplate(
@@ -321,6 +321,17 @@ def generar_pdf_dte(
 
     # ======== TOTALES ========
     totales_data = []
+    # Descuento y recargo global (spec emision/02): subtotal de las líneas y cada ajuste antes del neto.
+    if dte_input.descuentos_recargos:
+        totales_data.append(["Subtotal:", Paragraph(formatear_monto(totales.subtotal), style_normal)])
+        style_glosa = ParagraphStyle("GlosaDR", parent=style_normal, alignment=TA_RIGHT)
+        for dr, ajuste in zip(dte_input.descuentos_recargos, totales.ajustes_dr):
+            nombre = escape(dr.glosa or ("Descuento" if dr.tipo == "D" else "Recargo"))
+            if dr.tipo_valor == "%":
+                nombre += f" ({dr.valor_xml()}%)"
+            signo = "-" if ajuste < 0 else "+"
+            totales_data.append([Paragraph(f"{nombre}:", style_glosa),
+                                 Paragraph(f"{signo}{formatear_monto(abs(ajuste))}", style_normal)])
     if totales.monto_neto > 0:
         totales_data.append(["Neto:", Paragraph(formatear_monto(totales.monto_neto), style_normal)])
     if totales.monto_exento > 0:
@@ -331,7 +342,7 @@ def generar_pdf_dte(
 
     totales_table = Table(
         totales_data,
-        colWidths=[3 * cm, 3 * cm],
+        colWidths=[5 * cm, 3 * cm] if dte_input.descuentos_recargos else [3 * cm, 3 * cm],
         hAlign="RIGHT",
     )
     totales_table.setStyle(TableStyle([

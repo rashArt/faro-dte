@@ -27,6 +27,7 @@ Alternativa a Swagger para probar la API de Faro sin salir de VS Code. Requiere 
 | `04-ambientes.http` | administrador | ambiente de la empresa, CAF de producción antes del cambio, requisitos para salir de demo, empresa única |
 | `05-aviso-de-estado.http` | administrador y tu sistema | configurar el webhook (secreto, ping, `403` al token), emitir y ver llegar cada cambio de estado (en demo, veredicto simulado), avisos fallidos |
 | `06-referencias-y-logo.http` | administrador y tu sistema | logo de la empresa (subir, `422`, borrar) y factura con referencias a OC y HES |
+| `07-descuento-recargo.http` | tu sistema | factura 33 con descuento % y recargo $ (previsualizar = emitir), factura 34 con descuento, `422` por neto negativo y por mezcla |
 
 Regenerar `api/` cuando cambie una ruta (con la instancia local arriba):
 

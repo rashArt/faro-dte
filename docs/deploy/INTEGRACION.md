@@ -164,6 +164,14 @@ Respuesta (200), al instante:
   (tributarios, o 801 OC, 802 nota de pedido, 803 contrato…) o de 1 a 3 letras; `folio_ref` puede
   ser alfanumérico (hasta 18) si el documento no es tributario. `codigo_ref` (anula/corrige) es solo
   de notas 56/61; en una OC o HES responde 422.
+- **Descuento y recargo global** van en `dte.descuentos_recargos` (spec
+  [`emision/02-descuento-recargo-global.md`](../specs/emision/02-descuento-recargo-global.md)):
+  `[{"tipo": "D", "glosa": "Descuento comercial", "tipo_valor": "%", "valor": 10},
+  {"tipo": "R", "tipo_valor": "$", "valor": 25000}]`. Cada uno se calcula sobre el subtotal de las
+  líneas (no en cascada, redondeo half-up) y el IVA va después; `previsualizar` devuelve los mismos
+  totales que `emitir`. Solo facturas 33/34, guías 52 y notas 56/61, con todos los ítems afectos o
+  todos exentos; `%` hasta 100 con 2 decimales, `$` entero, hasta 20 entradas. Una mezcla, una
+  boleta o un neto que queda en cero o negativo responden 422 sin gastar folio.
 - **Logo:** el administrador lo sube una vez con `PUT /api/v1/empresa/logo` (PNG o JPEG, hasta
   200 KB y 2000 px; si no, 422 `logo_invalido`) y sale en los PDF que se generen desde entonces.
 

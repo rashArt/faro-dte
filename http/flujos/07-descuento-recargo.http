@@ -1,0 +1,105 @@
+# Flujo 7 — Descuento y recargo global (DscRcgGlobal).
+#
+# Antes: el flujo 1 completo (FARO_TOKEN en http/.env) y CAF de 33 y 34 cargados.
+# Spec: docs/specs/emision/02-descuento-recargo-global.md
+#
+# Cada descuento o recargo se calcula sobre el subtotal de las líneas (no en cascada), con
+# redondeo half-up, y el IVA va después. Solo facturas 33/34, guías 52 y notas 56/61, con todos
+# los ítems afectos o todos exentos: cualquier otra combinación es 422 sin gastar folio.
+# Cambia @venta para emitir ventas nuevas.
+
+@base = {{$dotenv BASE_URL}}
+@token = {{$dotenv FARO_TOKEN}}
+@venta = dr-1
+
+### 1. Previsualizar una factura 33 con descuento 10 % y recargo $25.000 (no gasta folio)
+#    → subtotal 100.000 − 10.000 + 25.000 = neto 115.000; IVA 21.850; total 136.850; "valido_xsd": true
+POST {{base}}/api/v1/dte/previsualizar
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "dte": {
+    "tipo_dte": 33,
+    "receptor": {"rut": "76111111-6", "razon_social": "CLIENTE DEMO LTDA", "giro": "Comercio",
+                 "direccion": "Av Siempreviva 742", "comuna": "Santiago"},
+    "items": [{"numero_linea": 1, "nombre": "Servicio mensual", "cantidad": 1, "precio_unitario": 100000}],
+    "descuentos_recargos": [
+      {"tipo": "D", "glosa": "Descuento comercial", "tipo_valor": "%", "valor": 10},
+      {"tipo": "R", "glosa": "Recargo por urgencia", "tipo_valor": "$", "valor": 25000}
+    ]
+  }
+}
+
+### 2. Emitir la misma factura 33 → 200, "monto_total": 136850 (el mismo de la previsualización)
+# @name factura
+POST {{base}}/api/v1/dte/emitir
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "id_externo": "{{venta}}-33",
+  "dte": {
+    "tipo_dte": 33,
+    "receptor": {"rut": "76111111-6", "razon_social": "CLIENTE DEMO LTDA", "giro": "Comercio",
+                 "direccion": "Av Siempreviva 742", "comuna": "Santiago"},
+    "items": [{"numero_linea": 1, "nombre": "Servicio mensual", "cantidad": 1, "precio_unitario": 100000}],
+    "descuentos_recargos": [
+      {"tipo": "D", "glosa": "Descuento comercial", "tipo_valor": "%", "valor": 10},
+      {"tipo": "R", "glosa": "Recargo por urgencia", "tipo_valor": "$", "valor": 25000}
+    ]
+  }
+}
+
+### 3. El PDF: subtotal, descuento, recargo, neto, IVA y total
+GET {{base}}/api/v1/dte/documentos/{{factura.response.body.dte_id}}/pdf
+Authorization: Bearer {{token}}
+
+### 4. Factura exenta 34 con un descuento de $5.000 → exento 95.000, sin IVA; en el XML, IndExeDR=1
+POST {{base}}/api/v1/dte/emitir
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "id_externo": "{{venta}}-34",
+  "dte": {
+    "tipo_dte": 34,
+    "receptor": {"rut": "76111111-6", "razon_social": "CLIENTE DEMO LTDA", "giro": "Comercio",
+                 "direccion": "Av Siempreviva 742", "comuna": "Santiago"},
+    "items": [{"numero_linea": 1, "nombre": "Capacitación", "cantidad": 1, "precio_unitario": 100000}],
+    "descuentos_recargos": [{"tipo": "D", "glosa": "Descuento convenio", "tipo_valor": "$", "valor": 5000}]
+  }
+}
+
+### 5. Un descuento que deja el neto negativo → 422 "validacion", sin gastar folio
+POST {{base}}/api/v1/dte/emitir
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "id_externo": "{{venta}}-negativo",
+  "dte": {
+    "tipo_dte": 33,
+    "receptor": {"rut": "76111111-6", "razon_social": "CLIENTE DEMO LTDA", "giro": "Comercio",
+                 "direccion": "Av Siempreviva 742", "comuna": "Santiago"},
+    "items": [{"numero_linea": 1, "nombre": "Servicio mensual", "cantidad": 1, "precio_unitario": 10000}],
+    "descuentos_recargos": [{"tipo": "D", "tipo_valor": "$", "valor": 20000}]
+  }
+}
+
+### 6. Factura 33 con un ítem exento y descuento global (mezcla) → 422, sin gastar folio
+POST {{base}}/api/v1/dte/emitir
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "id_externo": "{{venta}}-mixta",
+  "dte": {
+    "tipo_dte": 33,
+    "receptor": {"rut": "76111111-6", "razon_social": "CLIENTE DEMO LTDA", "giro": "Comercio",
+                 "direccion": "Av Siempreviva 742", "comuna": "Santiago"},
+    "items": [{"numero_linea": 1, "nombre": "Servicio", "cantidad": 1, "precio_unitario": 10000},
+              {"numero_linea": 2, "nombre": "Exento", "cantidad": 1, "precio_unitario": 5000, "exento": true}],
+    "descuentos_recargos": [{"tipo": "D", "tipo_valor": "%", "valor": 10}]
+  }
+}

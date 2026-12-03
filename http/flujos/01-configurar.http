@@ -61,6 +61,19 @@ Content-Type: application/octet-stream
 < ../../tests/dorado/fixtures/caf_33.xml
 --FaroLimite--
 
+### 4.1. Cargar los folios de facturas (CAF tipo 34) → 200. Sin empresa: 409 "sin_empresa";
+#    de otro RUT: 409 "caf_otra_empresa"; la segunda vez: 409 "caf_repetido"
+POST {{base}}/api/v1/caf
+Authorization: Bearer {{admin}}
+Content-Type: multipart/form-data; boundary=FaroLimite
+
+--FaroLimite
+Content-Disposition: form-data; name="archivo"; filename="caf_34.xml"
+Content-Type: application/octet-stream
+
+< ../../tests/dorado/fixtures/caf_34.xml
+--FaroLimite--
+
 ### 5. Cargar los folios de boletas (CAF tipo 39) → 200
 POST {{base}}/api/v1/caf
 Authorization: Bearer {{admin}}

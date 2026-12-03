@@ -16,7 +16,7 @@ from core.boleta import generar_documento_boleta
 from core.caf import ManejadorCAF
 from core.config import settings
 from core.crypto import CertificadoDigital
-from core.dte import DTEInput, GeneradorDTE, calcular_totales
+from core.dte import DTEInput, GeneradorDTE, totales_de
 from core.errors import FolioError
 from core.pdf_gen import generar_boleta_80mm, generar_pdf_dte
 from core.resolucion import resolucion_emisor
@@ -42,7 +42,7 @@ def previsualizar_dte(dte_input: DTEInput, cert: CertificadoDigital,
             f"El folio {dte_input.folio} no está en el rango del CAF "
             f"[{caf.datos.folio_desde}-{caf.datos.folio_hasta}].")
 
-    totales = calcular_totales(dte_input.items, dte_input.tipo_dte)
+    totales = totales_de(dte_input)
     ted = caf.generar_ted(
         folio=dte_input.folio, rut_emisor=dte_input.emisor.rut,
         rut_receptor=dte_input.receptor.rut, tipo_dte=tipo,

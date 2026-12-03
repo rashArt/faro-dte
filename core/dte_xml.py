@@ -13,7 +13,7 @@ from typing import Optional, Tuple
 
 from lxml import etree
 
-from core.dte import DTEInput, EmisorModel, ItemDTE, ReceptorModel, ReferenciaModel, TipoDTE
+from core.dte import DescuentoRecargoModel, DTEInput, EmisorModel, ItemDTE, ReceptorModel, ReferenciaModel, TipoDTE
 
 NS = "{http://www.sii.cl/SiiDte}"
 
@@ -69,6 +69,10 @@ def documento_desde_xml(xml: bytes | str) -> Tuple[DTEInput, str]:
                 codigo_ref=int(_t(r, "CodRef")) if _t(r, "CodRef") else None, razon_ref=_t(r, "RazonRef")))
         except ValueError:
             continue   # una referencia que Faro no sabe leer no impide rehacer el PDF
+    # Descuentos y recargos globales (spec emision/02): sin ellos, el PDF rehecho daría otros totales.
+    drs = [DescuentoRecargoModel(tipo=_t(dr, "TpoMov"), glosa=_t(dr, "GlosaDR"), tipo_valor=_t(dr, "TpoValor"),
+                                 valor=float(_t(dr, "ValorDR")))
+           for dr in doc.findall(NS + "DscRcgGlobal") if _t(dr, "TpoMov") and _t(dr, "ValorDR")]
     ted_el = doc.find(NS + "TED")
     ted_xml = etree.tostring(ted_el, encoding="unicode") if ted_el is not None else ""
     # el TED sale con xmlns heredado si se serializa suelto; el PDF417 lleva el TED a secas
@@ -76,6 +80,7 @@ def documento_desde_xml(xml: bytes | str) -> Tuple[DTEInput, str]:
     dte = DTEInput(
         tipo_dte=TipoDTE(tipo), folio=int(_t(idd, "Folio")), fecha_emision=date.fromisoformat(_t(idd, "FchEmis")),
         emisor=emisor, receptor=receptor, items=items, referencias=refs or None,
+        descuentos_recargos=drs or None,
         forma_pago=int(_t(idd, "FmaPago") or 1),
         fecha_vencimiento=date.fromisoformat(_t(idd, "FchVenc")) if _t(idd, "FchVenc") else None,
         indicador_servicio=int(_t(idd, "IndServicio")) if _t(idd, "IndServicio") else None)

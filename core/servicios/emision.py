@@ -458,8 +458,8 @@ def _huella(dte_input: DTEInput) -> str:
 
 
 def _totales(dte_input: DTEInput):
-    from core.dte import calcular_totales
-    return calcular_totales(dte_input.items, dte_input.tipo_dte)
+    from core.dte import totales_de
+    return totales_de(dte_input)
 
 
 def _rutas(dte_id: int, intento: int, tipo: int, folio: int) -> dict:

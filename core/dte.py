@@ -22,10 +22,10 @@ from core.reloj import marca
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from enum import IntEnum
-from typing import List, Optional, Union
+from typing import List, Literal, Optional, Union
 
 from lxml import etree
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from core import referencias as tabla_referencias
 
@@ -200,6 +200,43 @@ class ReferenciaModel(BaseModel):
         return None
 
 
+# Descuento y recargo global (docs/specs/emision/02-descuento-recargo-global.md): solo en estos
+# tipos, con todos los ítems afectos o todos exentos. Cualquier otra combinación es 422.
+TIPOS_CON_DESCUENTO_RECARGO = (33, 34, 52, 56, 61)
+
+
+class DescuentoRecargoModel(BaseModel):
+    """Descuento (`D`) o recargo (`R`) global sobre el subtotal de las líneas (`DscRcgGlobal` del
+    SII). Un `%` se calcula sobre el subtotal, no en cascada."""
+    tipo: Literal["D", "R"] = Field(..., description="D = descuento, R = recargo")
+    glosa: Optional[str] = Field(None, max_length=45, description="Concepto (hasta 45 caracteres)")
+    tipo_valor: Literal["%", "$"] = Field(..., description="% = porcentaje del subtotal, $ = monto en pesos")
+    valor: float = Field(..., gt=0, description="Mayor que 0. En %, hasta 100 y 2 decimales; en $, entero")
+
+    @field_validator("valor", mode="after")
+    @classmethod
+    def _valor_valido(cls, v, info):
+        if info.data.get("tipo_valor") == "$":
+            if not float(v).is_integer():
+                raise ValueError("un descuento o recargo en $ es un monto entero en pesos")
+        elif info.data.get("tipo_valor") == "%":
+            if v > 100:
+                raise ValueError("un descuento o recargo en % es como máximo 100")
+            if Decimal(str(v)).as_tuple().exponent < -2:
+                raise ValueError("un descuento o recargo en % admite hasta 2 decimales")
+        return v
+
+    def monto(self, base: int) -> int:
+        """Monto en pesos sobre `base` (half-up, como las líneas)."""
+        if self.tipo_valor == "%":
+            return redondear(Decimal(base) * Decimal(str(self.valor)) / Decimal(100))
+        return int(self.valor)
+
+    def valor_xml(self) -> str:
+        """`ValorDR`: entero si no tiene decimales (`10`), con los que tenga si no (`12.5`)."""
+        return formatear_numero(self.valor)
+
+
 class DTEInput(BaseModel):
     """Modelo de entrada completo para generar un DTE."""
     tipo_dte: TipoDTE = Field(..., description="Tipo de DTE (33=Factura, 39=Boleta, 61=Nota Crédito, etc.)")
@@ -213,6 +250,44 @@ class DTEInput(BaseModel):
     fecha_vencimiento: Optional[date] = Field(None, description="Fecha de vencimiento (para facturas a crédito)")
     indicador_servicio: Optional[int] = Field(None, description="1-3 para boletas de servicios periódicos")
     observaciones: Optional[str] = Field(None, max_length=1000, description="Observaciones del DTE")
+    descuentos_recargos: Optional[List[DescuentoRecargoModel]] = Field(
+        None, max_length=20, description="Descuentos y recargos globales (hasta 20). Solo facturas 33/34, guías 52 "
+                                         "y notas 56/61, con todos los ítems afectos o todos exentos")
+
+    @model_validator(mode="after")
+    def _descuentos_recargos_validos(self):
+        """Descuento o recargo global: solo los casos que acepta Faro (spec emision/02). Lo que no
+        calza es 422 antes de reservar folio."""
+        if not self.descuentos_recargos:
+            return self
+        tipo = int(self.tipo_dte)
+        if tipo not in TIPOS_CON_DESCUENTO_RECARGO:
+            raise ValueError(f"descuentos_recargos no se acepta en el tipo {tipo}: solo en facturas 33 y 34, "
+                             "guías 52 y notas 56/61")
+        exentos = [it.exento for it in self.items]
+        if tipo == 33 and any(exentos):
+            raise ValueError("una factura afecta (33) con descuento o recargo global no puede tener ítems exentos: "
+                             "emite una factura exenta (34) o quita el descuento/recargo")
+        if tipo != 34 and any(exentos) and not all(exentos):
+            raise ValueError("un documento con descuento o recargo global debe tener todos sus ítems afectos "
+                             "o todos exentos")
+        totales = calcular_totales(self.items, self.tipo_dte, self.descuentos_recargos)
+        if totales.subtotal <= 0:
+            raise ValueError("el descuento o recargo global necesita líneas con monto mayor que 0")
+        resultado = totales.monto_exento if totales.grupo_dr == "exento" else totales.monto_neto
+        if resultado <= 0:
+            raise ValueError(f"los descuentos dejan el {'exento' if totales.grupo_dr == 'exento' else 'neto'} en "
+                             f"{resultado}: debe quedar mayor que 0")
+        return self
+
+    def grupo_descuento_recargo(self) -> str:
+        """A qué montos afecta el descuento/recargo global: `exento` (34, o todos los ítems exentos)
+        o `afecto`."""
+        return _grupo_dr(self.items, self.tipo_dte)
+
+
+def _grupo_dr(items, tipo_dte) -> str:
+    return "exento" if int(tipo_dte) == 34 or (items and all(it.exento for it in items)) else "afecto"
 
 
 class TotalesDTE(BaseModel):
@@ -222,9 +297,23 @@ class TotalesDTE(BaseModel):
     iva_tasa: int = 19  # IVA 19% en Chile
     iva_monto: int = 0
     monto_total: int = 0
+    # Descuento y recargo global (spec emision/02): subtotal de las líneas del grupo, el grupo y
+    # el monto en pesos de cada entrada (negativo si es descuento), para el PDF. Fuera del
+    # `model_dump`: los totales serializados son contrato del corpus dorado con Go y Rust.
+    subtotal: int = Field(0, exclude=True)
+    grupo_dr: Optional[str] = Field(None, exclude=True)
+    ajustes_dr: List[int] = Field(default_factory=list, exclude=True)
 
 
-def calcular_totales(items: List[ItemDTE], tipo_dte: TipoDTE) -> TotalesDTE:
+def totales_de(dte_input: "DTEInput") -> TotalesDTE:
+    """Los totales del documento completo, con sus descuentos y recargos globales. Úsalo en vez de
+    `calcular_totales(items, tipo)` cuando tengas el `DTEInput`: así el XML, el TED, el PDF,
+    previsualizar y emitir dan lo mismo."""
+    return calcular_totales(dte_input.items, dte_input.tipo_dte, dte_input.descuentos_recargos)
+
+
+def calcular_totales(items: List[ItemDTE], tipo_dte: TipoDTE,
+                     descuentos_recargos: Optional[List[DescuentoRecargoModel]] = None) -> TotalesDTE:
     """
     Calcula los totales del DTE a partir de los ítems.
 
@@ -264,9 +353,23 @@ def calcular_totales(items: List[ItemDTE], tipo_dte: TipoDTE) -> TotalesDTE:
         iva_monto = bruto_afecto - monto_neto
         monto_total = bruto_afecto + monto_exento
     else:
+        # Descuento y recargo global: cada uno sobre el subtotal del grupo (no en cascada), antes
+        # del IVA. Las boletas no llegan aquí con ellos (DTEInput los rechaza).
+        subtotal, grupo, ajustes = 0, None, []
+        if descuentos_recargos:
+            grupo = _grupo_dr(items, tipo_dte)
+            subtotal = monto_exento if grupo == "exento" else monto_neto
+            ajustes = [(-1 if dr.tipo == "D" else 1) * dr.monto(subtotal) for dr in descuentos_recargos]
+            if grupo == "exento":
+                monto_exento = subtotal + sum(ajustes)
+            else:
+                monto_neto = subtotal + sum(ajustes)
         if aplica_iva and monto_neto > 0:
             iva_monto = redondear(monto_neto * iva_tasa / 100)
         monto_total = monto_neto + monto_exento + iva_monto
+        return TotalesDTE(monto_neto=monto_neto, monto_exento=monto_exento, iva_tasa=iva_tasa,
+                          iva_monto=iva_monto, monto_total=monto_total,
+                          subtotal=subtotal, grupo_dr=grupo, ajustes_dr=ajustes)
 
     return TotalesDTE(
         monto_neto=monto_neto,
@@ -299,7 +402,7 @@ class GeneradorDTE:
         Returns:
             Elemento lxml <DTE> completo sin firmar.
         """
-        totales = calcular_totales(dte_input.items, dte_input.tipo_dte)
+        totales = totales_de(dte_input)
 
         nsmap = {None: SII_NAMESPACE}
         dte = etree.Element("DTE", nsmap=nsmap, attrib={"version": "1.0"})
@@ -315,6 +418,10 @@ class GeneradorDTE:
         # --- Detalle (ítems) ---
         for item in dte_input.items:
             self._agregar_detalle(documento, item)
+
+        # --- Descuentos y recargos globales: después de Detalle, antes de Referencia (XSD) ---
+        for linea, dr in enumerate(dte_input.descuentos_recargos or [], start=1):
+            self._agregar_descuento_recargo(documento, dr, linea, dte_input.grupo_descuento_recargo())
 
         # --- Referencias ---
         if dte_input.referencias:
@@ -500,6 +607,21 @@ class GeneradorDTE:
         if item.monto_descuento > 0:
             self._texto(detalle, "DescuentoMonto", str(int(item.monto_descuento)))
         self._texto(detalle, "MontoItem", str(int(item.monto_neto)))
+
+    def _agregar_descuento_recargo(self, documento: etree._Element, dr: DescuentoRecargoModel, linea: int,
+                                   grupo: str):
+        # Excepción acordada a "la generación del XML no se toca" (docs/specs/emision/
+        # 02-descuento-recargo-global.md). Orden del XSD: NroLinDR, TpoMov, GlosaDR, TpoValor,
+        # ValorDR, IndExeDR (1 = afecta a ítems exentos).
+        nodo = etree.SubElement(documento, "DscRcgGlobal")
+        self._texto(nodo, "NroLinDR", str(linea))
+        self._texto(nodo, "TpoMov", dr.tipo)
+        if dr.glosa:
+            self._texto(nodo, "GlosaDR", dr.glosa)
+        self._texto(nodo, "TpoValor", dr.tipo_valor)
+        self._texto(nodo, "ValorDR", dr.valor_xml())
+        if grupo == "exento":
+            self._texto(nodo, "IndExeDR", "1")
 
     def _agregar_referencia(self, documento: etree._Element, ref: ReferenciaModel, tipo_dte: int):
         # Excepción acordada a "la generación del XML no se toca" (docs/specs/emision/
