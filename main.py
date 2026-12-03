@@ -123,15 +123,17 @@ async def lifespan(app: FastAPI):
     else:
         logger.info("Gestión automática de folios desactivada (FOLIOS_AUTO_ACTIVO=false)")
 
-    # Despacho al SII (fase 5 de docs/deploy/PLAN.md): envía lo emitido con `enviar` y sigue el
-    # veredicto. Con ENVIO_SII=desactivado (por defecto) nada sale al SII.
-    if settings.envio_sii == "activo":
+    # Despacho (fase 5 de docs/deploy/PLAN.md): envía lo emitido con `enviar` y sigue el veredicto.
+    # Arranca siempre (docs/specs/envio/01-aviso-de-estado.md): con ENVIO_SII=desactivado (por
+    # defecto) nada sale al SII, pero simula la demo y entrega los avisos al webhook.
+    if settings.despacho_activo:
         programador_despacho.intervalo_seg = settings.despacho_intervalo_seg
         programador_despacho.iniciar()
-    elif en_produccion:
-        logger.warning("ENVIO_SII=desactivado en PRODUCCIÓN: se emite pero nada llega al SII.")
-    else:
-        logger.info("Envío al SII desactivado (ENVIO_SII=desactivado): se emite sin enviar")
+    if settings.envio_sii != "activo":
+        if en_produccion:
+            logger.warning("ENVIO_SII=desactivado en PRODUCCIÓN: se emite pero nada llega al SII.")
+        else:
+            logger.info("Envío al SII desactivado (ENVIO_SII=desactivado): se emite sin enviar")
 
     logger.info(f"API disponible en http://{settings.host}:{settings.port}")
     logger.info(f"Documentación: http://localhost:{settings.port}/docs")

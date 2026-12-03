@@ -60,11 +60,15 @@ def documento_desde_xml(xml: bytes | str) -> Tuple[DTEInput, str]:
             exento=_t(det, "IndExe") == "1", codigo_producto=_t(cod, "VlrCodigo") if cod is not None else None))
     refs = []
     for r in doc.findall(NS + "Referencia"):
-        if _t(r, "TpoDocRef") and _t(r, "FchRef") and _t(r, "TpoDocRef").isdigit():
+        if not (_t(r, "TpoDocRef") and _t(r, "FchRef") and _t(r, "FolioRef")):
+            continue
+        try:   # códigos y folios alfanuméricos (OC, HES…): docs/specs/emision/01-referencias-oc-hes.md
             refs.append(ReferenciaModel(
-                numero_linea=int(_t(r, "NroLinRef") or 1), tipo_doc_ref=TipoDTE(int(_t(r, "TpoDocRef"))),
-                folio_ref=int(_t(r, "FolioRef")), fecha_doc_ref=date.fromisoformat(_t(r, "FchRef")),
-                codigo_ref=int(_t(r, "CodRef") or 1), razon_ref=_t(r, "RazonRef")))
+                numero_linea=int(_t(r, "NroLinRef") or 1), tipo_doc_ref=_t(r, "TpoDocRef"),
+                folio_ref=_t(r, "FolioRef"), fecha_doc_ref=date.fromisoformat(_t(r, "FchRef")),
+                codigo_ref=int(_t(r, "CodRef")) if _t(r, "CodRef") else None, razon_ref=_t(r, "RazonRef")))
+        except ValueError:
+            continue   # una referencia que Faro no sabe leer no impide rehacer el PDF
     ted_el = doc.find(NS + "TED")
     ted_xml = etree.tostring(ted_el, encoding="unicode") if ted_el is not None else ""
     # el TED sale con xmlns heredado si se serializa suelto; el PDF417 lleva el TED a secas

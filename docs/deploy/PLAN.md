@@ -1,5 +1,9 @@
 # Plan del fork: Faro como API de facturación para integraciones
 
+> **Cerrado (2026-12-02):** fases 0 a 8 hechas y desplegadas. Lo nuevo del fork ya no se agrega
+> aquí: se planifica en specs por dominio, en [`docs/specs/`](../specs/README.md). Este documento
+> queda como historial del despliegue.
+>
 > **Estado (2026-11-14):** fases 0 a 7 hechas; lo demás, pendiente salvo lo marcado ✅. Rama de
 > trabajo: `servidor-produccion`. Los hallazgos están **verificados en vivo** contra la imagen
 > Docker del motor Python (`tools/sondeo_integridad.py`).

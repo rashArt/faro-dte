@@ -16,7 +16,7 @@ Alternativa a Swagger para probar la API de Faro sin salir de VS Code. Requiere 
 
 | Carpeta | Contenido |
 |---|---|
-| `api/` | **Todas** las operaciones de `/openapi.json` (92, en 16 archivos, uno por grupo). Las genera `tools/generar_http.py`: no se editan a mano. Los cuerpos traen solo los campos obligatorios con datos ficticios; los opcionales se listan en un comentario `# opcionales:`. |
+| `api/` | **Todas** las operaciones de `/openapi.json` (99, en 16 archivos, uno por grupo). Las genera `tools/generar_http.py`: no se editan a mano. Los cuerpos traen solo los campos obligatorios con datos ficticios; los opcionales se listan en un comentario `# opcionales:`. |
 | `flujos/` | Recorridos escritos a mano, **en el orden de una instancia nueva**. Cada paso dice qué respuesta esperar. |
 
 | Flujo | Quién | Qué hace |
@@ -25,6 +25,8 @@ Alternativa a Swagger para probar la API de Faro sin salir de VS Code. Requiere 
 | `02-emitir.http` | tu sistema (token) | factura con `id_externo`, reintento `repetido`, `409 ya_emitido`, `422` sin gastar folio, boleta, estado, PDF, envío a mano, BORRADOR, `403` fuera de su rol |
 | `03-administrar.http` | administrador | documentos, alertas, tokens (crear, renovar, revocar), auditoría, registro cerrado y bloqueo de login |
 | `04-ambientes.http` | administrador | ambiente de la empresa, CAF de producción antes del cambio, requisitos para salir de demo, empresa única |
+| `05-aviso-de-estado.http` | administrador y tu sistema | configurar el webhook (secreto, ping, `403` al token), emitir y ver llegar cada cambio de estado (en demo, veredicto simulado), avisos fallidos |
+| `06-referencias-y-logo.http` | administrador y tu sistema | logo de la empresa (subir, `422`, borrar) y factura con referencias a OC y HES |
 
 Regenerar `api/` cuando cambie una ruta (con la instancia local arriba):
 

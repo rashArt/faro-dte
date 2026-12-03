@@ -76,7 +76,10 @@ del fork (fase 4): `core/autorizacion.py` (lo que puede un token `integracion`),
 (intentos fallidos), `api/auditoria.py` (quién hizo qué) y `GET /api/v1/auditoria`. Despacho
 al SII por documento (fase 5): `core/servicios/envio.py` envía el sobre guardado y sigue el
 veredicto en segundo plano (`POST /dte/{id}/enviar`, `GET /dte/{id}/estado`, `GET /dte/alertas`,
-`ENVIO_SII`); guía para integraciones en [`deploy/INTEGRACION.md`](deploy/INTEGRACION.md). Una
+`ENVIO_SII`); guía para integraciones en [`deploy/INTEGRACION.md`](deploy/INTEGRACION.md). Lo nuevo
+del fork se planifica en specs por dominio ([`specs/`](specs/README.md)): aviso de estado por webhook y
+veredicto simulado en la demo (`core/servicios/avisos.py`, `/api/v1/empresa/webhook`), referencias a OC/HES
+(`core/referencias.py`) y logo de la empresa en el PDF (`core/logo.py`, `/api/v1/empresa/logo`). Una
 empresa por instancia y su ambiente (fase 7): `core/ambiente.py` (`ambiente_actual()`, el único
 lugar que decide el ambiente; `usa_sii()` dice si se habla con el SII: en modo demo, nunca), `core/empresa.py` y `api/routes/empresa.py` (`/api/v1/empresa`,
 cambio de ambiente con requisitos), selección de CAF con vigencia en `core/models.py`

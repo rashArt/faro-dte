@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 from datetime import date
 from typing import List, Optional
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
@@ -29,6 +30,8 @@ from reportlab.platypus import (
 )
 from reportlab.platypus.flowables import HRFlowable
 
+from core import logo as logo_empresa
+from core import referencias as tabla_referencias
 from core.dte import DTEInput, TipoDTE, calcular_totales
 
 
@@ -72,6 +75,24 @@ def _generar_barcode_pdf417(datos_ted: str) -> Optional[Image]:
         return Image(buf, width=9 * cm, height=2.5 * cm)
     except Exception:
         # Si pdf417gen no está disponible, retornar None (el PDF se genera sin barcode)
+        return None
+
+
+def _logo_emisor(rut: str, max_ancho: float = 6.5 * cm, max_alto: float = 2.2 * cm) -> Optional[Image]:
+    """El logo de la empresa escalado sin deformar (docs/specs/pdf/01-logo-emisor.md), o None
+    si no tiene. Un archivo que no se puede leer no impide generar el PDF."""
+    ruta = logo_empresa.ruta(rut)
+    if ruta is None:
+        return None
+    try:
+        from PIL import Image as ImagenPIL
+        with ImagenPIL.open(ruta) as img:
+            ancho, alto = img.size
+        escala = min(max_ancho / ancho, max_alto / alto)
+        imagen = Image(str(ruta), width=ancho * escala, height=alto * escala)
+        imagen.hAlign = "LEFT"
+        return imagen
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -170,11 +191,13 @@ def generar_pdf_dte(
     nombre_dte = NOMBRES_DTE.get(dte_input.tipo_dte.value, f"DTE TIPO {dte_input.tipo_dte.value}")
 
     # ======== HEADER ========
-    # Tabla de 3 columnas: Emisor | Tipo DTE + Folio | (vacío / logo)
+    # Tabla de 3 columnas: Emisor (con su logo, si tiene) | Tipo DTE + Folio | S.I.I.
+    razon_social = Paragraph(f"<b>{dte_input.emisor.razon_social.upper()}</b>", style_subtitulo)
+    logo = _logo_emisor(dte_input.emisor.rut)
     encabezado_data = [
         [
             # Columna izquierda: Datos del emisor
-            Paragraph(f"<b>{dte_input.emisor.razon_social.upper()}</b>", style_subtitulo),
+            [logo, Spacer(1, 1 * mm), razon_social] if logo is not None else razon_social,
             # Columna central: Tipo DTE y Folio (en un recuadro destacado)
             Table(
                 [
@@ -321,19 +344,19 @@ def generar_pdf_dte(
     ]))
     story.append(totales_table)
 
-    # ======== REFERENCIAS (notas de crédito/débito) ========
+    # ======== REFERENCIAS (notas de crédito/débito, OC, HES…) ========
     # Se imprimen porque son lo que explica el documento: "anula la boleta 7". Sin esto,
-    # una NC parece una venta negativa sin contexto.
+    # una NC parece una venta negativa sin contexto. Una OC o HES va sin motivo.
     if dte_input.referencias:
         story.append(Spacer(1, 4 * mm))
         estilo_ref = ParagraphStyle("Ref", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#333333"))
         motivos = {1: "Anula", 2: "Corrige texto de", 3: "Corrige montos de"}
         for r in dte_input.referencias:
-            nombre_ref = NOMBRES_DTE.get(r.tipo_doc_ref.value, f"documento tipo {r.tipo_doc_ref.value}")
-            texto = (f"<b>Referencia:</b> {motivos.get(r.codigo_ref, 'Referencia a')} {nombre_ref} "
-                     f"N° {r.folio_ref} del {r.fecha_doc_ref.isoformat()}")
+            nombre_ref = (NOMBRES_DTE.get(r.tipo_doc_ref) if isinstance(r.tipo_doc_ref, int) else None)                 or tabla_referencias.nombre(r.tipo_doc_ref)
+            texto = (f"<b>Referencia:</b> {motivos.get(r.codigo_efectivo(dte_input.tipo_dte), 'Referencia a')} "
+                     f"{escape(nombre_ref)} N° {escape(str(r.folio_ref))} del {r.fecha_doc_ref.isoformat()}")
             if r.razon_ref:
-                texto += f" — {r.razon_ref}"
+                texto += f" — {escape(r.razon_ref)}"
             story.append(Paragraph(texto, estilo_ref))
 
     # ======== TIMBRE ELECTRÓNICO / BARCODE ========

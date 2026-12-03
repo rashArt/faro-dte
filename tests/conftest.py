@@ -31,6 +31,7 @@ os.environ.update({
     "SII_AMBIENTE": "certificacion",
     "RVD_SCHEDULER_ACTIVO": "false",
     "FOLIOS_AUTO_ACTIVO": "false",
+    "DESPACHO_ACTIVO": "false",
     "DEBUG": "false",
 })
 

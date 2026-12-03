@@ -22,10 +22,12 @@ from core.reloj import marca
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from enum import IntEnum
-from typing import List, Optional
+from typing import List, Optional, Union
 
 from lxml import etree
 from pydantic import BaseModel, Field, field_validator
+
+from core import referencias as tabla_referencias
 
 # Namespaces del SII
 SII_NAMESPACE = "http://www.sii.cl/SiiDte"
@@ -149,13 +151,53 @@ class ItemDTE(BaseModel):
 
 
 class ReferenciaModel(BaseModel):
-    """Referencia a otro documento (ej: nota de crédito referenciando una factura)."""
-    numero_linea: int = Field(1, ge=1)
-    tipo_doc_ref: TipoDTE = Field(..., description="Tipo del documento referenciado")
-    folio_ref: int = Field(..., description="Folio del documento referenciado")
+    """Referencia a otro documento: el que corrige una nota de crédito o débito, o uno no
+    tributario que el cliente exige citar (orden de compra 801, HES…). Reglas del SII en
+    `core/referencias.py` (docs/specs/emision/01-referencias-oc-hes.md)."""
+    numero_linea: int = Field(1, ge=1, le=40)
+    tipo_doc_ref: Union[int, str] = Field(..., description="Tipo del documento referenciado: código del SII "
+                                          "(33, 52, 61… o 801 orden de compra, 802 nota de pedido, 803 contrato…) "
+                                          "o de 1 a 3 letras para otro documento no tributario (ej: HES)")
+    folio_ref: Union[int, str] = Field(..., description="Folio o número del documento referenciado. Numérico si "
+                                       "es tributario; hasta 18 caracteres alfanuméricos si no")
     fecha_doc_ref: date = Field(..., description="Fecha del documento referenciado")
-    codigo_ref: int = Field(1, ge=1, le=3, description="Código del motivo (1=Anula, 2=Corrige texto, 3=Corrige montos)")
+    codigo_ref: Optional[int] = Field(None, ge=1, le=3, description="Solo notas que corrigen otro documento: "
+                                      "1=Anula, 2=Corrige texto, 3=Corrige montos. En una nota (56/61) que "
+                                      "referencia un documento tributario, sin él vale 1")
     razon_ref: Optional[str] = Field(None, max_length=90, description="Descripción del motivo de la referencia")
+
+    @field_validator("tipo_doc_ref", mode="before")
+    @classmethod
+    def _tipo_valido(cls, v):
+        return tabla_referencias.normalizar_tipo(v)
+
+    @field_validator("folio_ref", mode="after")
+    @classmethod
+    def _folio_valido(cls, v, info):
+        tipo = info.data.get("tipo_doc_ref")
+        return tabla_referencias.normalizar_folio(v, tipo if tipo is not None else "")
+
+    @field_validator("codigo_ref", mode="after")
+    @classmethod
+    def _codigo_solo_tributario(cls, v, info):
+        tipo = info.data.get("tipo_doc_ref")
+        if v is not None and tipo is not None and not tabla_referencias.es_tributario(tipo):
+            raise ValueError("codigo_ref (anula/corrige) solo aplica a documentos tributarios; "
+                             "una referencia a orden de compra, HES u otro no tributario no lo lleva")
+        return v
+
+    @property
+    def es_tributario(self) -> bool:
+        return tabla_referencias.es_tributario(self.tipo_doc_ref)
+
+    def codigo_efectivo(self, tipo_dte: int) -> Optional[int]:
+        """El `CodRef` que va al XML: el que vino o, en una nota (56/61) que referencia un
+        documento tributario, 1 (anula), como hasta ahora. Las demás referencias no lo llevan."""
+        if self.codigo_ref is not None:
+            return self.codigo_ref
+        if int(tipo_dte) in (56, 61) and self.es_tributario:
+            return 1
+        return None
 
 
 class DTEInput(BaseModel):
@@ -277,7 +319,7 @@ class GeneradorDTE:
         # --- Referencias ---
         if dte_input.referencias:
             for ref in dte_input.referencias:
-                self._agregar_referencia(documento, ref)
+                self._agregar_referencia(documento, ref, dte_input.tipo_dte)
 
         # --- TED (Timbre Electrónico) ---
         ted_placeholder = ted_xml or self._generar_ted_placeholder(dte_input, totales)
@@ -459,13 +501,17 @@ class GeneradorDTE:
             self._texto(detalle, "DescuentoMonto", str(int(item.monto_descuento)))
         self._texto(detalle, "MontoItem", str(int(item.monto_neto)))
 
-    def _agregar_referencia(self, documento: etree._Element, ref: ReferenciaModel):
+    def _agregar_referencia(self, documento: etree._Element, ref: ReferenciaModel, tipo_dte: int):
+        # Excepción acordada a "la generación del XML no se toca" (docs/specs/emision/
+        # 01-referencias-oc-hes.md, D1): `CodRef` solo si corresponde. Mismo orden del XSD.
         referencia = etree.SubElement(documento, "Referencia")
         self._texto(referencia, "NroLinRef", str(ref.numero_linea))
-        self._texto(referencia, "TpoDocRef", str(ref.tipo_doc_ref.value))
+        self._texto(referencia, "TpoDocRef", str(ref.tipo_doc_ref))
         self._texto(referencia, "FolioRef", str(ref.folio_ref))
         self._texto(referencia, "FchRef", ref.fecha_doc_ref.isoformat())
-        self._texto(referencia, "CodRef", str(ref.codigo_ref))
+        codigo = ref.codigo_efectivo(tipo_dte)
+        if codigo is not None:
+            self._texto(referencia, "CodRef", str(codigo))
         if ref.razon_ref:
             self._texto(referencia, "RazonRef", ref.razon_ref)
 

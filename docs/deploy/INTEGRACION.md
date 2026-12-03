@@ -153,10 +153,19 @@ Respuesta (200), al instante:
 - Los datos inválidos responden 422 **sin gastar folio** (RUT, referencias de 56/61, esquema XSD).
 - **`envio`** dice qué pasa con el envío: `programado` (Faro lo envía), `no_solicitado` (mandaste
   `"enviar": false`), `desactivado` (la instancia tiene `ENVIO_SII=desactivado`), `simulacion`
-  (la empresa está en modo demo: el documento nunca se envía) o, en un
+  (la empresa está en modo demo: el documento nunca se envía y el veredicto se simula) o, en un
   reintento, el estado actual.
 - **Probar sin gastar folios:** `POST /api/v1/dte/previsualizar` (`dte`; `cert_id` opcional)
   firma, timbra, valida XSD y devuelve el PDF marcado **BORRADOR**, sin consumir folio ni enviar.
+- **Orden de compra, HES y otros documentos del cliente** van en `dte.referencias` (spec
+  [`emision/01-referencias-oc-hes.md`](../specs/emision/01-referencias-oc-hes.md)):
+  `{"tipo_doc_ref": "801", "folio_ref": "4500012345-A", "fecha_doc_ref": "2026-11-20"}` para una
+  OC, `"HES"` para una hoja de entrada de servicios. `tipo_doc_ref` es un código de la tabla del SII
+  (tributarios, o 801 OC, 802 nota de pedido, 803 contrato…) o de 1 a 3 letras; `folio_ref` puede
+  ser alfanumérico (hasta 18) si el documento no es tributario. `codigo_ref` (anula/corrige) es solo
+  de notas 56/61; en una OC o HES responde 422.
+- **Logo:** el administrador lo sube una vez con `PUT /api/v1/empresa/logo` (PNG o JPEG, hasta
+  200 KB y 2000 px; si no, 422 `logo_invalido`) y sale en los PDF que se generen desde entonces.
 
 ## Seguir el veredicto
 
@@ -183,7 +192,41 @@ Respuesta (200), al instante:
 - El código del rechazo de una **boleta** viene en `motivo_sii`. El de una **factura** el SII lo
   manda **solo por correo**: `motivo_sii` lo avisa.
 - El administrador ve lo que necesita atención en `GET /api/v1/dte/alertas`: `sin_veredicto`,
-  `envio_fallido` y `folios_por_anular` (los rechazados).
+  `envio_fallido`, `folios_por_anular` (los rechazados) y `avisos_fallidos` (avisos que el
+  webhook no recibió en `AVISO_MAX_HORAS`).
+
+### Aviso de estado (webhook)
+
+En vez de preguntar, tu sistema puede **recibir un aviso cada vez que cambia el estado** de un
+documento (spec [`envio/01-aviso-de-estado.md`](../specs/envio/01-aviso-de-estado.md)). Lo
+configura el administrador, una vez:
+
+```http
+PUT /api/v1/empresa/webhook
+{"url": "https://tu-sistema/api/dte/webhook", "secreto": "…32 a 200 caracteres…"}
+```
+
+Sin `secreto`, Faro genera uno y lo devuelve **solo en esa respuesta**. `GET` muestra la
+configuración sin el secreto; `DELETE` deja de avisar; `POST /api/v1/empresa/webhook/prueba`
+manda un `ping` firmado. Faro avisa así:
+
+```
+POST https://tu-sistema/api/dte/webhook
+X-Faro-Evento: dte.estado
+X-Faro-Evento-Id: 81-aceptado-20261202153000123456
+X-Faro-Firma: t=1764689400,v1=<HMAC-SHA256(secreto, "1764689400.<cuerpo>") en hex>
+
+{"event_id": "81-aceptado-20261202153000123456", "dte_id": 81, "id_externo": "pedido-1042",
+ "tipo_dte": 33, "folio": 1042, "ambiente": "produccion", "estado": "aceptado",
+ "motivo_sii": null, "ocurrido_en": "2026-12-02T15:30:00.123456"}
+```
+
+- Verifica la firma sobre el cuerpo **crudo**, rechaza un `t` de más de 5 minutos y descarta un
+  `event_id` que ya procesaste. Responde 2xx de inmediato y procesa después.
+- Se avisa **el último estado**: si cambió dos veces mientras tu sistema no respondía, llega el
+  último. Usa `ocurrido_en` para ignorar un aviso más viejo que lo que ya tienes.
+- Si no respondes 2xx (o tardas más de 10 s), Faro reintenta con espera creciente durante
+  `AVISO_MAX_HORAS` (48). La consulta del estado sigue disponible como respaldo.
 
 ## Si tu sistema quiere manejar el envío
 
@@ -206,7 +249,7 @@ la instancia envía al SII (`ENVIO_SII` del `.env`):
 
 | Ambiente | Cómo se llega | Qué pasa |
 |---|---|---|
-| Demo (`simulacion`) | La empresa nace así; CAF y certificado ficticios del corpus | Emite y entrega el PDF. `envio: "simulacion"`, el estado queda `generado`, nada sale al SII aunque `ENVIO_SII` esté activo. Para aprender y desarrollar la integración. |
+| Demo (`simulacion`) | La empresa nace así; CAF y certificado ficticios del corpus | Emite y entrega el PDF. `envio: "simulacion"`: nada sale al SII aunque `ENVIO_SII` esté activo, pero el despacho simula el recorrido (`enviado` y, a los 20 s, `aceptado`) y avisa al webhook igual que en producción. Para aprender y desarrollar la integración. |
 | Certificación | `ENVIO_SII=activo`; `PUT /api/v1/empresa/ambiente` (valida el RUT); CAF de certificación y certificado real | Envía al SII de pruebas (facturas a maullin, boletas a pangal). Veredicto real. |
 | Producción | `ENVIO_SII=activo`; `PUT /api/v1/empresa/ambiente` (exige los requisitos); CAF de producción | Envía al SII real (palena y rahue). |
 

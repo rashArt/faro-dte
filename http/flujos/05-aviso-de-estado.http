@@ -1,0 +1,73 @@
+# Flujo 5 — Aviso de estado (webhook): Faro avisa a TU SISTEMA cada cambio de estado.
+#
+# Antes: el flujo 1 completo (FARO_CLAVE y FARO_TOKEN en http/.env).
+# Spec: docs/specs/envio/01-aviso-de-estado.md
+#
+# Para ver los avisos sin tener tu sistema listo, usa una URL de pruebas que muestre lo que
+# recibe (por ejemplo, un "request bin" propio) en @webhook. En demo (simulacion) el despacho
+# simula el recorrido: la factura pasa a "enviado" y, ~20 s después, a "aceptado", y cada paso
+# llega al webhook igual que en certificación y producción.
+
+@base = {{$dotenv BASE_URL}}
+@token = {{$dotenv FARO_TOKEN}}
+@webhook = https://tu-sistema.ejemplo.cl/api/dte/webhook
+@venta = aviso-1
+
+### 0. Login del administrador (el webhook lo configura solo él)
+# @name login
+POST {{base}}/api/v1/auth/login
+Content-Type: application/json
+
+{"username": "admin", "password": "{{$dotenv FARO_CLAVE}}"}
+
+###
+@admin = {{login.response.body.access_token}}
+
+### 1. Configurar el webhook. Sin "secreto", Faro genera uno y lo devuelve SOLO en esta respuesta
+#    → 200 {"url", "activo": true, "tiene_secreto": true, "secreto": "…"}
+PUT {{base}}/api/v1/empresa/webhook
+Authorization: Bearer {{admin}}
+Content-Type: application/json
+
+{"url": "{{webhook}}"}
+
+### 2. Ver la configuración → nunca devuelve el secreto
+GET {{base}}/api/v1/empresa/webhook
+Authorization: Bearer {{admin}}
+
+### 3. Probar: manda un "ping" firmado (X-Faro-Evento: ping) → {"entregado": true, "resultado": "HTTP 200"}
+POST {{base}}/api/v1/empresa/webhook/prueba
+Authorization: Bearer {{admin}}
+
+### 4. Un token de integración no puede configurarlo → 403
+GET {{base}}/api/v1/empresa/webhook
+Authorization: Bearer {{token}}
+
+### 5. Emitir con tu sistema → "envio": "simulacion" en demo, "programado" en certificación/producción
+# @name factura
+POST {{base}}/api/v1/dte/emitir
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "id_externo": "{{venta}}",
+  "dte": {
+    "tipo_dte": 33,
+    "receptor": {"rut": "76111111-6", "razon_social": "CLIENTE DEMO LTDA", "giro": "Comercio",
+                 "direccion": "Av Siempreviva 742", "comuna": "Santiago"},
+    "items": [{"numero_linea": 1, "nombre": "Servicio mensual", "cantidad": 1, "precio_unitario": 10000}]
+  }
+}
+
+### 6. Al rato (~15 s y ~35 s en demo): el webhook recibió "enviado" y luego "aceptado".
+#    Aquí se ve el mismo estado y si el aviso se entregó: "aviso_estado": "entregado"
+GET {{base}}/api/v1/dte/{{factura.response.body.dte_id}}/estado
+Authorization: Bearer {{token}}
+
+### 7. Avisos que el webhook no recibió en AVISO_MAX_HORAS → "avisos_fallidos"
+GET {{base}}/api/v1/dte/alertas
+Authorization: Bearer {{admin}}
+
+### 8. Dejar de avisar (opcional): borra la configuración
+DELETE {{base}}/api/v1/empresa/webhook
+Authorization: Bearer {{admin}}

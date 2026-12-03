@@ -1,5 +1,5 @@
 // Esquema de la base de Faro (motor Python), generado por tools/generar_dbml.py.
-// Migración: 0005. No editar a mano: regenerar tras cada migración.
+// Migración: 0006. No editar a mano: regenerar tras cada migración.
 // Tipos de SQLite; en PostgreSQL, INTEGER es BIGINT, REAL es DOUBLE PRECISION y BLOB es BYTEA.
 // Las relaciones (Ref) son lógicas: el esquema heredado no declara claves foráneas.
 
@@ -126,6 +126,11 @@ Table dtes {
   consultado_en text
   veredicto_en text
   motivo_sii text
+  aviso_estado text
+  aviso_ocurrido_en text
+  aviso_intentos integer [not null, default: `0`]
+  aviso_proximo text
+  aviso_motivo text
   indexes {
     (rut_emisor, tipo_dte, folio, ambiente) [unique]
     (seguimiento, estado, proxima_accion) [name: 'idx_dtes_despacho']
@@ -133,6 +138,7 @@ Table dtes {
     (fecha_emision) [name: 'idx_dtes_fecha']
     (rut_emisor) [name: 'idx_dtes_rut_emisor']
     (tipo_dte, folio) [name: 'idx_dtes_tipo_folio']
+    (aviso_estado, aviso_proximo) [name: 'ix_dtes_aviso_estado_aviso_proximo']
   }
   Note: 'Documentos emitidos: uno por folio y ambiente (UNIQUE rut_emisor + tipo_dte + folio + ambiente; fork, 0005: el folio 1 existe en certificación y en producción). Guarda el XML firmado. estado reservado/error = sin timbre (el folio se reusa); intento nombra la carpeta de archivos. origen = quién lo emitió por /dte/emitir (usuario:<id> o apikey:<id>; fork, 0003). Despacho al SII (fork, 0004): seguimiento, intentos_envio, proxima_accion, tomado_hasta, enviado_en, consultado_en, veredicto_en, motivo_sii; estados enviado, aceptado, aceptado_con_reparos, rechazado, envio_fallido, sin_veredicto.'
 }
@@ -269,6 +275,18 @@ Table valores {
     (fecha, indicador) [pk]
   }
   Note: 'UF, UTM y dólar por fecha (referencia pública del SII).'
+}
+
+Table webhooks {
+  id integer [pk, increment]
+  cuenta_id integer [unique]
+  url text [not null]
+  secreto_cifrado blob [not null]
+  activo integer [not null, default: `1`]
+  ultimo_resultado text
+  ultimo_intento_en text
+  creado_en text [not null]
+  actualizado_en text [not null]
 }
 
 Ref: dtes.ambiente > ambientes.codigo // llave foránea (0005)

@@ -21,7 +21,7 @@ import logging
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from core import database, keystore, negocios
+from core import database, keystore, logo, negocios
 from core.ambiente import AMBIENTES, CERTIFICACION, PRODUCCION, SIMULACION, ambiente_actual
 from core.config import settings
 from core.errors import ConflictoError, ValidacionError
@@ -274,6 +274,7 @@ def estado(*, consultar_sii: bool = False) -> dict:
     return {
         "configurada": True, **datos, "ambiente": empresa["ambiente"],
         "certificado": certificado(empresa),
+        "tiene_logo": logo.ruta(empresa["rut"]) is not None,   # docs/specs/pdf/01-logo-emisor.md
         "produccion": {
             "puede": not falta, "falta": falta,
             # Sin `consultar_sii` no se pregunta al SII: se comprueba al hacer el cambio.

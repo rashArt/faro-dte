@@ -22,6 +22,10 @@ Ciclo de un documento con `seguimiento` (emitir con `enviar`, o un envío a mano
   condicional) y nadie más lo trabaja hasta que vence.
 - Con `ENVIO_SII=desactivado` nada sale al SII: emitir funciona igual y el documento queda
   `generado`.
+- En la demo (`simulacion`) el despacho recorre los mismos pasos sin hablar con el SII:
+  `generado` → `enviado` → `aceptado` (`simular`, docs/specs/envio/01-aviso-de-estado.md).
+- Cada cambio de estado deja pendiente su aviso al webhook en la misma transacción
+  (`core/servicios/avisos.py`); la entrega corre en el mismo bucle (`pasada`).
 """
 from __future__ import annotations
 
@@ -32,11 +36,12 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from core import datos, reloj
-from core.ambiente import ambiente_actual, usa_sii
+from core.ambiente import SIMULACION, ambiente_actual, usa_sii
 from core.config import settings
 from core.errors import ConflictoError, RecursoNoEncontrado, SIIError
 from core.models import registrar_log
 from core.orchestrator_boleta import TIPOS_BOLETA
+from core.servicios import avisos
 
 log = logging.getLogger("dte.envio")
 
@@ -61,9 +66,12 @@ _ESPERAS_CONSULTA = (timedelta(seconds=20), timedelta(minutes=1), timedelta(minu
 _CONSULTA_MINIMA = timedelta(seconds=30)
 # Cuánto dura la toma de un documento por un proceso (más que un envío lento con reintentos).
 _TOMA = timedelta(minutes=5)
+# Veredicto simulado de la demo: cuánto tarda en llegar después del "envío".
+_ESPERA_SIMULADA = timedelta(seconds=20)
+MOTIVO_SIMULADO = "Simulación: el documento no sale al SII y el veredicto es simulado."
 
 _COLUMNAS = ("id, tipo_dte, folio, rut_emisor, estado, track_id, intento, origen, seguimiento, "
-             "intentos_envio, proxima_accion, enviado_en, consultado_en, veredicto_en, motivo_sii, ambiente")
+             "intentos_envio, proxima_accion, enviado_en, consultado_en, veredicto_en, motivo_sii, ambiente, aviso_estado")
 
 
 def activo() -> bool:
@@ -79,7 +87,11 @@ def programar(dte_id: int) -> str:
     with datos.transaccion() as con:
         fila = con.execute("SELECT ambiente FROM dtes WHERE id=?", (dte_id,)).fetchone()
     if fila is not None and not usa_sii(fila["ambiente"]):
-        return "simulacion"      # modo demo: el documento existe, pero nunca sale al SII
+        # Modo demo: nunca sale al SII, pero el despacho simula el envío y el veredicto.
+        with datos.transaccion() as con:
+            con.execute("UPDATE dtes SET seguimiento=1, proxima_accion=COALESCE(proxima_accion, ?), actualizado_en=? "
+                        "WHERE id=? AND estado=?", (_ahora(), _ahora(), dte_id, GENERADO))
+        return "simulacion"
     if not activo():
         return "desactivado"
     with datos.transaccion() as con:
@@ -112,8 +124,9 @@ def enviar_ahora(dte_id: int) -> dict:
         # Un envío a mano de un `envio_fallido` parte de cero: si vuelve a fallar, el despacho
         # lo reintenta otra vez con espera creciente.
         with datos.transaccion() as con:
-            con.execute("UPDATE dtes SET estado=?, intentos_envio=0 WHERE id=? AND estado=?",
-                        (GENERADO, dte_id, ENVIO_FALLIDO))
+            if con.execute("UPDATE dtes SET estado=?, intentos_envio=0 WHERE id=? AND estado=?",
+                           (GENERADO, dte_id, ENVIO_FALLIDO)).rowcount:
+                avisos.marcar(con, dte_id, _ahora())
         _enviar(_documento(dte_id), manual=True)
     finally:
         _soltar(dte_id)
@@ -143,8 +156,10 @@ def alertas() -> dict:
         def de(est):
             return [_vista(f) for f in con.execute(
                 f"SELECT {_COLUMNAS} FROM dtes WHERE estado=? ORDER BY id", (est,)).fetchall()]
+        fallidos = [dict(_vista(f), aviso_motivo=f["aviso_motivo"]) for f in con.execute(
+            f"SELECT {_COLUMNAS}, aviso_motivo FROM dtes WHERE aviso_estado=? ORDER BY id", (avisos.FALLIDO,)).fetchall()]
         return {"sin_veredicto": de(SIN_VEREDICTO), "envio_fallido": de(ENVIO_FALLIDO),
-                "folios_por_anular": de(RECHAZADO)}
+                "folios_por_anular": de(RECHAZADO), "avisos_fallidos": fallidos}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -158,11 +173,11 @@ def ciclo(limite: int = 20) -> dict:
     ahora = _ahora()
     with datos.transaccion() as con:
         por_enviar = [f["id"] for f in con.execute(
-            "SELECT id FROM dtes WHERE seguimiento=1 AND estado=? AND proxima_accion<=? "
-            "ORDER BY proxima_accion LIMIT ?", (GENERADO, ahora, limite)).fetchall()]
+            "SELECT id FROM dtes WHERE seguimiento=1 AND estado=? AND proxima_accion<=? AND ambiente<>? "
+            "ORDER BY proxima_accion LIMIT ?", (GENERADO, ahora, SIMULACION, limite)).fetchall()]
         por_consultar = [f["id"] for f in con.execute(
-            "SELECT id FROM dtes WHERE seguimiento=1 AND estado IN (?, ?) AND proxima_accion<=? "
-            "ORDER BY proxima_accion LIMIT ?", (*POR_CONSULTAR, ahora, limite)).fetchall()]
+            "SELECT id FROM dtes WHERE seguimiento=1 AND estado IN (?, ?) AND proxima_accion<=? AND ambiente<>? "
+            "ORDER BY proxima_accion LIMIT ?", (*POR_CONSULTAR, ahora, SIMULACION, limite)).fetchall()]
     hechos = {"envios": 0, "consultas": 0}
     for clave, ids, paso in (("envios", por_enviar, _enviar), ("consultas", por_consultar, _consultar)):
         for dte_id in ids:
@@ -178,6 +193,52 @@ def ciclo(limite: int = 20) -> dict:
     return hechos
 
 
+def simular(limite: int = 20) -> int:
+    """Una pasada de la demo (`simulacion`): los mismos pasos que el despacho real, sin el SII.
+    `generado` → `enviado` (sin TrackID) y, `_ESPERA_SIMULADA` después, `aceptado`. Corre aunque
+    `ENVIO_SII` esté desactivado: no sale nada a la red. Devuelve cuántos pasos dio."""
+    ahora = _ahora()
+    with datos.transaccion() as con:
+        ids = [f["id"] for f in con.execute(
+            "SELECT id FROM dtes WHERE seguimiento=1 AND ambiente=? AND estado IN (?, ?) AND proxima_accion<=? "
+            "ORDER BY proxima_accion LIMIT ?", (SIMULACION, GENERADO, ENVIADO, ahora, limite)).fetchall()]
+    pasos = 0
+    for dte_id in ids:
+        if not _tomar(dte_id):
+            continue
+        try:
+            doc = _documento(dte_id)
+            ahora = _ahora()
+            with datos.transaccion() as con:
+                if doc["estado"] == GENERADO:
+                    hecho = con.execute(
+                        "UPDATE dtes SET estado=?, enviado_en=?, motivo_sii=?, proxima_accion=?, actualizado_en=? "
+                        "WHERE id=? AND estado=?", (ENVIADO, ahora, MOTIVO_SIMULADO,
+                                                     _iso(reloj.ahora() + _ESPERA_SIMULADA), ahora, dte_id, GENERADO)).rowcount
+                else:
+                    hecho = con.execute(
+                        "UPDATE dtes SET estado=?, veredicto_en=?, consultado_en=?, motivo_sii=?, proxima_accion=NULL, "
+                        "actualizado_en=? WHERE id=? AND estado=?",
+                        (ACEPTADO, ahora, ahora, MOTIVO_SIMULADO, ahora, dte_id, ENVIADO)).rowcount
+                if hecho:
+                    avisos.marcar(con, dte_id, ahora)
+                    pasos += 1
+        except Exception:  # noqa: BLE001 — un documento no detiene el despacho
+            log.exception("despacho: falló la simulación del documento %s", dte_id)
+        finally:
+            _soltar(dte_id)
+    return pasos
+
+
+def pasada() -> dict:
+    """Una vuelta del bucle del despacho: documentos reales (si `ENVIO_SII` está activo), la
+    demo simulada y los avisos pendientes."""
+    hechos = ciclo()
+    hechos["simulados"] = simular()
+    hechos["avisos"] = avisos.entregar()
+    return hechos
+
+
 class ProgramadorDespacho:
     """Tarea asyncio del lifespan, como el programador del RVD (`core/scheduler.py`): sin cron,
     igual en Windows, macOS y Linux. El trabajo (base y SII) va a un hilo."""
@@ -189,7 +250,7 @@ class ProgramadorDespacho:
     async def _bucle(self) -> None:
         while True:
             try:
-                hechos = await asyncio.to_thread(ciclo)
+                hechos = await asyncio.to_thread(pasada)
                 if any(hechos.values()):
                     log.info("despacho: %s", hechos)
             except asyncio.CancelledError:
@@ -201,7 +262,8 @@ class ProgramadorDespacho:
     def iniciar(self) -> None:
         if self._tarea is None or self._tarea.done():
             self._tarea = asyncio.create_task(self._bucle(), name="despacho-sii")
-            log.info("Despacho al SII iniciado (cada %ds, ambiente %s)", self.intervalo_seg, ambiente_actual())
+            log.info("Despacho iniciado (cada %ds, ambiente %s, envío al SII %s)", self.intervalo_seg,
+                     ambiente_actual(), settings.envio_sii)
 
     async def detener(self) -> None:
         if self._tarea is None:
@@ -243,10 +305,13 @@ def _enviar(doc, *, manual: bool = False) -> None:
         agotado = intentos >= settings.envio_max_intentos
         espera = timedelta(minutes=min(60, 2 ** (intentos - 1)))
         with datos.transaccion() as con:
+            ahora = _ahora()
             con.execute("UPDATE dtes SET estado=?, intentos_envio=?, motivo_sii=?, proxima_accion=?, "
                         "seguimiento=1, actualizado_en=? WHERE id=?",
                         (ENVIO_FALLIDO if agotado else doc["estado"], intentos, motivo,
-                         None if agotado else _iso(reloj.ahora() + espera), _ahora(), doc["id"]))
+                         None if agotado else _iso(reloj.ahora() + espera), ahora, doc["id"]))
+            if agotado:
+                avisos.marcar(con, doc["id"], ahora)
         log.warning("envío fallido dte_id=%s intento=%s: %s", doc["id"], intentos, motivo)
         if agotado:
             registrar_log(accion="envio_fallido", tipo_dte=doc["tipo_dte"], folio=doc["folio"],
@@ -260,6 +325,7 @@ def _enviar(doc, *, manual: bool = False) -> None:
         con.execute("UPDATE dtes SET estado=?, track_id=?, enviado_en=?, intentos_envio=0, motivo_sii=NULL, "
                     "seguimiento=1, proxima_accion=?, actualizado_en=? WHERE id=?",
                     (ENVIADO, int(track_id), ahora, _iso(reloj.ahora() + _ESPERAS_CONSULTA[0]), ahora, doc["id"]))
+        avisos.marcar(con, doc["id"], ahora)
     registrar_log(accion="enviar", tipo_dte=doc["tipo_dte"], folio=doc["folio"], rut_emisor=doc["rut_emisor"],
                   detalle=f"dte_id={doc['id']} track_id={track_id}")
     log.info("enviado dte_id=%s track_id=%s", doc["id"], track_id)
@@ -289,6 +355,7 @@ def _consultar(doc) -> None:
     with datos.transaccion() as con:
         con.execute("UPDATE dtes SET estado=?, motivo_sii=?, veredicto_en=?, consultado_en=?, proxima_accion=NULL, "
                     "actualizado_en=? WHERE id=?", (veredicto, motivo, ahora, ahora, ahora, doc["id"]))
+        avisos.marcar(con, doc["id"], ahora)
     registrar_log(accion=f"veredicto_{veredicto}", tipo_dte=doc["tipo_dte"], folio=doc["folio"],
                   rut_emisor=doc["rut_emisor"], detalle=f"dte_id={doc['id']} track_id={doc['track_id']}")
     log.info("veredicto dte_id=%s: %s", doc["id"], veredicto)
@@ -304,6 +371,8 @@ def _reprogramar(doc, ahora: str, *, motivo: Optional[str]) -> None:
     with datos.transaccion() as con:
         con.execute("UPDATE dtes SET estado=?, motivo_sii=?, consultado_en=?, proxima_accion=?, actualizado_en=? "
                     "WHERE id=?", (nuevo, motivo, ahora, _iso(reloj.ahora() + espera), ahora, doc["id"]))
+        if nuevo != doc["estado"]:
+            avisos.marcar(con, doc["id"], ahora)
     if nuevo == SIN_VEREDICTO and doc["estado"] != SIN_VEREDICTO:
         log.warning("sin veredicto dte_id=%s track_id=%s tras %s", doc["id"], doc["track_id"], transcurrido)
         registrar_log(accion="sin_veredicto", tipo_dte=doc["tipo_dte"], folio=doc["folio"],
@@ -411,7 +480,7 @@ def _vista(doc) -> dict:
             "intentos_envio": doc["intentos_envio"], "proxima_accion": doc["proxima_accion"],
             "enviado_en": doc["enviado_en"], "consultado_en": doc["consultado_en"],
             "veredicto_en": doc["veredicto_en"], "ambiente": doc["ambiente"],
-            "envio_sii": settings.envio_sii}
+            "envio_sii": settings.envio_sii, "aviso_estado": doc["aviso_estado"]}
 
 
 def _motivo_error(e: BaseException) -> str:

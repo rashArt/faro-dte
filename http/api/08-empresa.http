@@ -74,3 +74,51 @@ Content-Type: application/json
 # @name ver_folios_api_v1_empresa_folios_get
 GET {{base}}/api/v1/empresa/folios
 Authorization: Bearer {{token}}
+
+### El webhook del aviso de estado, sin el secreto (solo administrador)
+# @name ver_webhook_api_v1_empresa_webhook_get
+GET {{base}}/api/v1/empresa/webhook
+Authorization: Bearer {{token}}
+
+### Configurar el webhook del aviso de estado (solo administrador)
+# @name guardar_webhook_api_v1_empresa_webhook_put
+PUT {{base}}/api/v1/empresa/webhook
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "url": "<url>"
+}
+
+### Dejar de avisar: borrar el webhook (solo administrador)
+# @name borrar_webhook_api_v1_empresa_webhook_delete
+DELETE {{base}}/api/v1/empresa/webhook
+Authorization: Bearer {{token}}
+
+### Mandar un ping firmado al webhook y ver qué respondió (solo administrador)
+# @name probar_webhook_api_v1_empresa_webhook_prueba_post
+POST {{base}}/api/v1/empresa/webhook/prueba
+Authorization: Bearer {{token}}
+
+### El logo de la empresa (solo administrador)
+# @name ver_logo_api_v1_empresa_logo_get
+GET {{base}}/api/v1/empresa/logo
+Authorization: Bearer {{token}}
+
+### Subir el logo de la empresa para el PDF (solo administrador)
+# @name subir_logo_api_v1_empresa_logo_put
+PUT {{base}}/api/v1/empresa/logo
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=FaroLimite
+
+--FaroLimite
+Content-Disposition: form-data; name="archivo"; filename="cert_demo.p12"
+Content-Type: application/octet-stream
+
+< ../../tests/dorado/fixtures/cert_demo.p12
+--FaroLimite--
+
+### Quitar el logo de la empresa (solo administrador)
+# @name borrar_logo_api_v1_empresa_logo_delete
+DELETE {{base}}/api/v1/empresa/logo
+Authorization: Bearer {{token}}

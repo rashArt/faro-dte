@@ -154,8 +154,12 @@ class Settings(BaseSettings):
     # CAF y el certificado ficticios. En certificación y producción: `activo`.
     envio_sii: Literal["activo", "desactivado"] = Field(default="desactivado", description="Envío al SII (ENVIO_SII)")
     despacho_intervalo_seg: int = Field(default=15, description="Cada cuántos segundos revisa el despacho")
+    despacho_activo: bool = Field(default=True, description="Correr el bucle del despacho (DESPACHO_ACTIVO); false solo en pruebas")
     envio_max_intentos: int = Field(default=8, description="Envíos fallidos seguidos antes de envio_fallido")
     veredicto_alerta_horas: int = Field(default=6, description="Horas sin veredicto antes de sin_veredicto")
+    # Aviso de estado (docs/specs/envio/01-aviso-de-estado.md): el webhook se configura por API
+    # (`PUT /api/v1/empresa/webhook`); aquí solo cuánto se insiste antes de dejarlo `fallido`.
+    aviso_max_horas: int = Field(default=48, description="Horas reintentando un aviso antes de dejarlo fallido")
 
     # ---- Exposición pública acotada ----
     # Host público que SOLO puede ver el buscador de boletas (ej. "boletas.tu-dominio.cl").

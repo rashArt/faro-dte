@@ -9,6 +9,7 @@ Migraciones (Alembic) contra el esquema heredado de upstream (docs/deploy/PLAN.m
 - Con PostgreSQL (`FARO_TEST_DATABASE_URL`), su esquema tiene las mismas tablas, columnas,
   nulos, claves, únicos, índices y llaves foráneas que el de SQLite.
 - `0005`: el ambiente es una llave foránea y el mismo folio cabe en dos ambientes.
+- `0006`: tabla `webhooks` y columnas `aviso_*` en `dtes` (aviso de estado).
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from sqlalchemy import create_engine, inspect
 from core import datos, migrar
 
 IGNORADAS = {"alembic_version", "sqlite_sequence"}
-TABLAS_HEAD = 15   # las 13 heredadas + emisiones (0002) + ambientes (0005)
+TABLAS_HEAD = 16   # las 13 heredadas + emisiones (0002) + ambientes (0005) + webhooks (0006)
 
 
 def _sqlite_master(ruta: Path) -> dict:
