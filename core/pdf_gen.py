@@ -50,6 +50,7 @@ NOMBRES_DTE = {
 COLOR_HEADER = colors.HexColor("#1a3a5c")  # Azul oscuro marino
 COLOR_LINEA = colors.HexColor("#2563eb")   # Azul medio
 COLOR_GRIS = colors.HexColor("#f1f5f9")    # Gris muy claro para filas alternas
+COLOR_TABLA_HEADER = colors.HexColor("#e5e7eb")  # Gris claro del encabezado de ítems
 
 
 def _generar_barcode_pdf417(datos_ted: str) -> Optional[Image]:
@@ -111,6 +112,18 @@ def formatear_rut(rut: str) -> str:
 def formatear_monto(monto: int) -> str:
     """Formatea un monto en pesos chilenos."""
     return f"$ {monto:,.0f}".replace(",", ".")
+
+
+def _texto_item(nombre: str, descripcion: Optional[str]) -> str:
+    """Nombre y descripción del ítem para Paragraph: escapa `&`, `<` y `>` (ReportLab los lee como
+    marcado) y convierte los saltos de línea, que Paragraph trataría como espacios."""
+    def multilinea(texto: str) -> str:
+        return escape(texto.replace("\r\n", "\n").replace("\r", "\n")).replace("\n", "<br/>")
+
+    texto = multilinea(nombre)
+    if descripcion:
+        texto += "<br/>" + multilinea(descripcion)
+    return texto
 
 
 def generar_pdf_dte(
@@ -180,6 +193,9 @@ def generar_pdf_dte(
         fontSize=8,
         fontName="Helvetica-Bold",
     )
+    # Paragraph ignora el ALIGN de la tabla: los montos necesitan su propio estilo a la derecha.
+    style_monto = ParagraphStyle("Monto8", parent=style_normal, alignment=TA_RIGHT)
+    style_monto_negrita = ParagraphStyle("MontoNegrita8", parent=style_negrita, alignment=TA_RIGHT)
     style_label = ParagraphStyle(
         "Label",
         parent=styles["Normal"],
@@ -279,9 +295,9 @@ def generar_pdf_dte(
         Paragraph("Descripción", style_negrita),
         Paragraph("Cant.", style_negrita),
         Paragraph("U.M.", style_negrita),
-        Paragraph("Precio Unit.", style_negrita),
-        Paragraph("Desc.", style_negrita),
-        Paragraph("Total", style_negrita),
+        Paragraph("Precio Unit.", style_monto_negrita),
+        Paragraph("Desc.", style_monto_negrita),
+        Paragraph("Total", style_monto_negrita),
     ]
 
     items_data = [items_header]
@@ -290,25 +306,26 @@ def generar_pdf_dte(
         items_data.append([
             Paragraph(str(item.numero_linea), style_normal),
             Paragraph(item.codigo_producto or "", style_normal),
-            Paragraph(item.nombre + (f"\n{item.descripcion}" if item.descripcion else ""), style_normal),
+            Paragraph(_texto_item(item.nombre, item.descripcion), style_normal),
             Paragraph(f"{item.cantidad:g}", style_normal),
             Paragraph(item.unidad_medida or "", style_normal),
-            Paragraph(formatear_monto(int(item.precio_unitario)), style_normal),
-            Paragraph(formatear_monto(int(item.monto_descuento)) if item.monto_descuento else "-", style_normal),
-            Paragraph(formatear_monto(int(item.monto_neto)), style_normal),
+            Paragraph(formatear_monto(int(item.precio_unitario)), style_monto),
+            Paragraph(formatear_monto(int(item.monto_descuento)) if item.monto_descuento else "-", style_monto),
+            Paragraph(formatear_monto(int(item.monto_neto)), style_monto),
         ])
 
     items_table = Table(
         items_data,
-        colWidths=[0.7 * cm, 2 * cm, 6.3 * cm, 1.2 * cm, 1 * cm, 2.5 * cm, 1.5 * cm, 2.8 * cm],
+        colWidths=[0.9 * cm, 2 * cm, 6.4 * cm, 1.2 * cm, 1.2 * cm, 2.5 * cm, 1.5 * cm, 2.8 * cm],
         repeatRows=1,
     )
     items_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), COLOR_HEADER),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("BACKGROUND", (0, 0), (-1, 0), COLOR_TABLA_HEADER),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.black),
         ("ALIGN", (0, 0), (-1, -1), "CENTER"),
         ("ALIGN", (2, 1), (2, -1), "LEFT"),
         ("ALIGN", (5, 1), (-1, -1), "RIGHT"),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
         ("FONTSIZE", (0, 0), (-1, -1), 8),
         ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#CBD5E1")),
@@ -323,7 +340,7 @@ def generar_pdf_dte(
     totales_data = []
     # Descuento y recargo global (spec emision/02): subtotal de las líneas y cada ajuste antes del neto.
     if dte_input.descuentos_recargos:
-        totales_data.append(["Subtotal:", Paragraph(formatear_monto(totales.subtotal), style_normal)])
+        totales_data.append(["Subtotal:", Paragraph(formatear_monto(totales.subtotal), style_monto)])
         style_glosa = ParagraphStyle("GlosaDR", parent=style_normal, alignment=TA_RIGHT)
         for dr, ajuste in zip(dte_input.descuentos_recargos, totales.ajustes_dr):
             nombre = escape(dr.glosa or ("Descuento" if dr.tipo == "D" else "Recargo"))
@@ -331,14 +348,14 @@ def generar_pdf_dte(
                 nombre += f" ({dr.valor_xml()}%)"
             signo = "-" if ajuste < 0 else "+"
             totales_data.append([Paragraph(f"{nombre}:", style_glosa),
-                                 Paragraph(f"{signo}{formatear_monto(abs(ajuste))}", style_normal)])
+                                 Paragraph(f"{signo}{formatear_monto(abs(ajuste))}", style_monto)])
     if totales.monto_neto > 0:
-        totales_data.append(["Neto:", Paragraph(formatear_monto(totales.monto_neto), style_normal)])
+        totales_data.append(["Neto:", Paragraph(formatear_monto(totales.monto_neto), style_monto)])
     if totales.monto_exento > 0:
-        totales_data.append(["Exento:", Paragraph(formatear_monto(totales.monto_exento), style_normal)])
+        totales_data.append(["Exento:", Paragraph(formatear_monto(totales.monto_exento), style_monto)])
     if totales.iva_monto > 0:
-        totales_data.append([f"IVA ({totales.iva_tasa}%):", Paragraph(formatear_monto(totales.iva_monto), style_normal)])
-    totales_data.append(["TOTAL:", Paragraph(f"<b>{formatear_monto(totales.monto_total)}</b>", style_negrita)])
+        totales_data.append([f"IVA ({totales.iva_tasa}%):", Paragraph(formatear_monto(totales.iva_monto), style_monto)])
+    totales_data.append(["TOTAL:", Paragraph(f"<b>{formatear_monto(totales.monto_total)}</b>", style_monto_negrita)])
 
     totales_table = Table(
         totales_data,
@@ -353,7 +370,17 @@ def generar_pdf_dte(
         ("TOPPADDING", (0, -1), (-1, -1), 3),
         ("BACKGROUND", (0, -1), (-1, -1), COLOR_GRIS),
     ]))
-    story.append(totales_table)
+    # Dentro de una fila del mismo ancho que los ítems, para que los montos terminen en el mismo borde.
+    ancho_items = sum(items_table._colWidths)
+    ancho_totales = sum(totales_table._colWidths)
+    contenedor_totales = Table([["", totales_table]], colWidths=[ancho_items - ancho_totales, ancho_totales])
+    contenedor_totales.setStyle(TableStyle([
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    story.append(contenedor_totales)
 
     # ======== REFERENCIAS (notas de crédito/débito, OC, HES…) ========
     # Se imprimen porque son lo que explica el documento: "anula la boleta 7". Sin esto,
